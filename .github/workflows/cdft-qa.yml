@@ -45,7 +45,8 @@ jobs:
         working-directory: QA
         run: |
           for ranks in 1 2; do
-            ./runtests.mpi.unix procs "$ranks" cdft_jarv1
+            # MPI-PR reserves one additional process for communication.
+            ./runtests.mpi.unix procs "$((ranks+1))" cdft_jarv1
             python3 - "$ranks" <<'PY'
           from pathlib import Path
           import re
