@@ -11,6 +11,6 @@ target_include_directories(nwchem_libintx PRIVATE
 target_link_libraries(nwchem_libintx PRIVATE libintx.md4 libintx.boys)
 if(NOT APPLE)
   find_library(LAPACKE_LIBRARY lapacke REQUIRED)
-  target_link_libraries(nwchem_libintx PRIVATE ${LAPACKE_LIBRARY})
+  target_link_libraries(libintx.blas ${LAPACKE_LIBRARY})
   target_link_options(nwchem_libintx PRIVATE -Wl,--no-undefined)
 endif()
