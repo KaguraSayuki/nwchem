@@ -34,3 +34,9 @@ one quartet of each angular momentum pattern encountered on each rank per
 Fock build to NWChem's native integral engine (absolute tolerance 1e-9).
 The output reports the number of quartets evaluated by LibintX and the total
 screened quartets delivered to the block iterator, summed over the ranks.
+
+The manual CDFT regression workflow accepts a `benchmark` option. For each rank
+count it verifies sampled ERIs on a warmup run, then measures native, LibintX,
+LibintX, and native in order. Timed runs use the normal integral path with
+verification disabled. Every run checks the final energy and multiplier
+differences and starts in a fresh scratch directory.

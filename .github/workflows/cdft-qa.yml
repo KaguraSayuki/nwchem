@@ -3,6 +3,11 @@ on:
   pull_request:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      benchmark:
+        description: Run two timed pairs per rank count in reverse order
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,4 +58,11 @@ jobs:
           make 64_to_32 > "$RUNNER_TEMP/convert.log" 2>&1
           make -j"$(nproc)" V=-1 > "$RUNNER_TEMP/build.log" 2>&1 || { tail -120 "$RUNNER_TEMP/build.log"; exit 1; }
       - name: Compare native and LibintX CDFT
-        run: python3 .github/libintx_cdft.py
+        env:
+          BENCHMARK: ${{ inputs.benchmark }}
+        run: |
+          if [[ "$BENCHMARK" == true ]]; then
+            python3 .github/libintx_cdft.py --benchmark
+          else
+            python3 .github/libintx_cdft.py
+          fi
