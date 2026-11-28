@@ -3837,6 +3837,10 @@ ifdef USE_LINUXAIO
     CORE_LIBS += -lrt
 endif
 
+ifdef USE_LIBINTX
+    DEFINES += -DUSE_LIBINTX
+    EXTRA_LIBS += -L$(LIBINTX_LIBDIR) -Wl,-rpath,$(LIBINTX_LIBDIR) -lnwchem_libintx
+endif
 EXTRA_LIBS += $(CONFIG_LIBS)
 CORE_LIBS += $(EXTRA_LIBS)
 

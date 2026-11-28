@@ -761,6 +761,10 @@ c
       double precision nqdone, neri_done
       common/fred/nqdone, neri_done, neri_direct, neri_cached,ntreq
 c     
+#ifdef USE_LIBINTX
+#define intb_init4c lx_block_init
+#define intb_2e4c lx_block_next
+#endif
       logical int2e_file_write, intb_2e4c, intb_init4c
       external int2e_file_write, intb_2e4c, intb_init4c
 c     

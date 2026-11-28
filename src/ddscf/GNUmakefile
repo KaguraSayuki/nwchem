@@ -80,5 +80,9 @@ HEADERS = schwarz.fh cscfps.fh cfock.fh cscf.fh cint2efile.fh cfockmul.fh crohf.
 
 SUBDIRS = fast
 
+ifdef USE_LIBINTX
+  OBJ += libintx_batch.o
+endif
+
 include ../config/makefile.h
 include ../config/makelib.h

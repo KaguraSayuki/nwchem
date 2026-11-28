@@ -21,9 +21,11 @@ jobs:
       ARMCI_NETWORK: MPI-PR
       FC: gfortran
       CC: gcc
-      BLAS_SIZE: '8'
-      BLASOPT: -lopenblas64
-      LAPACK_LIB: -lopenblas64
+      BLAS_SIZE: '4'
+      USE_64TO32: 'y'
+      USE_LIBINTX: 'y'
+      BLASOPT: -lopenblas
+      LAPACK_LIB: -lopenblas
       USE_PEIGS: 'y'
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
@@ -35,39 +37,20 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y gfortran libopenmpi-dev openmpi-bin libopenblas64-pthread-dev tcsh
+          sudo apt-get install -y gfortran libopenmpi-dev openmpi-bin libopenblas-pthread-dev liblapacke-dev tcsh
+          echo "LIBINTX_LIBDIR=$RUNNER_TEMP/intx-build" >> "$GITHUB_ENV"
+      - name: Build pinned LibintX CPU backend
+        run: |
+          git init -q "$RUNNER_TEMP/intx-src"
+          git -C "$RUNNER_TEMP/intx-src" fetch -q --depth=1 https://github.com/ValeevGroup/libintx dd5bb8b9536c913afea3260a1ef68dae4ce1dc0e
+          git -C "$RUNNER_TEMP/intx-src" checkout -q FETCH_HEAD
+          cmake -S src/ddscf/libintx -B "$LIBINTX_LIBDIR" -DLIBINTX_SOURCE="$RUNNER_TEMP/intx-src" -DBLA_VENDOR=OpenBLAS -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O3 -march=native -DNDEBUG"
+          cmake --build "$LIBINTX_LIBDIR" --target nwchem_libintx -j2
       - name: Build molecular DFT
         working-directory: src
         run: |
           make nwchem_config
+          make 64_to_32 > "$RUNNER_TEMP/convert.log" 2>&1
           make -j"$(nproc)" V=-1 > "$RUNNER_TEMP/build.log" 2>&1 || { tail -120 "$RUNNER_TEMP/build.log"; exit 1; }
-      - name: Run upstream CDFT regression on one and two ranks
-        working-directory: QA
-        run: |
-          for ranks in 1 2; do
-            # MPI-PR reserves one additional process for communication.
-            ./runtests.mpi.unix procs "$((ranks+1))" cdft_jarv1
-            python3 - "$ranks" <<'PY'
-          from pathlib import Path
-          import re
-          import sys
-
-          def result(path):
-              output = path.read_text()
-              section = output.split("CDFT final multipliers")[-1]
-              multipliers = re.findall(r"^\s*\d+\s+([-+]?\d+\.\d+)\s*$", section.split("Total DFT energy")[0], re.M)
-              energy = re.search(r"Total DFT energy\s*=\s*([-+\d.]+)", section)
-              assert len(multipliers) == 4 and energy, path
-              return float(energy[1]), list(map(float, multipliers))
-
-          name = "cdft_jarv1"
-          expected, reference = result(Path("tests", name, name + ".out"))
-          observed, multipliers = result(Path("testoutputs", name + ".out"))
-          # For complementary fragments the multiplier offsets are arbitrary.
-          differences = [multipliers[i] - multipliers[i+2] for i in range(2)]
-          targets = [reference[i] - reference[i+2] for i in range(2)]
-          assert abs(expected-observed) < 1e-6, (expected, observed)
-          assert max(abs(a-b) for a,b in zip(differences, targets)) < 1e-4, differences
-          print(f"{sys.argv[1]} MPI ranks: E={observed}, multiplier differences={differences}")
-          PY
-          done
+      - name: Compare native and LibintX CDFT
+        run: python3 .github/libintx_cdft.py

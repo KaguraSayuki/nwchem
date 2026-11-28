@@ -71,6 +71,10 @@ c
       double precision rdens_atom(ipol*natoms*natoms) !< [Unused]
       double precision jfac(4),kfac(4)
       integer g_jk(4), g_d(4)
+#ifdef USE_LIBINTX
+      logical use_lx,check_lx
+      integer lx_counts(2)
+#endif
       logical havehfxc
 c     
       integer  ga_create_atom_blocked
@@ -282,8 +286,25 @@ c             calculate the non-CAM exchange
                g_d(2)  = g_dens(1)
                g_d(3)  = g_dens(2)
                g_d(4)  = g_dens(2)
+#ifdef USE_LIBINTX
+               if (.not.rtdb_get(rtdb,'dft:libintx',mt_log,1,use_lx))
+     &             use_lx=.false.
+               if (use_lx) then
+                  if (.not.rtdb_get(rtdb,'dft:libintx_verify',mt_log,
+     &                1,check_lx)) check_lx=.false.
+                  call lx_prepare(geom,ao_bas_han,check_lx)
+               endif
+#endif
                call fock_2e(geom, AO_bas_han, 4, jfac, kfac,
      &              tol2e, oskel, g_d(1), g_jk(1), .false.)
+#ifdef USE_LIBINTX
+               if (use_lx) then
+                  call lx_finish(lx_counts)
+                  call ga_igop(0,lx_counts,2,'+')
+                  if (ga_nodeid().eq.0) write(6,'(a,2i14)')
+     &               ' LibintX quartets / screened:',lx_counts
+               endif
+#endif
                ecoul = 0.5d0*( ! Alpha coulomb energy
      $              ga_ddot(g_dens(1),g_jk(1)) + 
      $              ga_ddot(g_dens(1),g_jk(3)))
