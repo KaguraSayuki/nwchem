@@ -1,0 +1,72 @@
+name: CDFT regression
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cdft:
+    name: CDFT energy and multipliers
+    runs-on: ubuntu-24.04
+    env:
+      NWCHEM_TOP: ${{ github.workspace }}
+      NWCHEM_TARGET: LINUX64
+      NWCHEM_MODULES: nwdft driver solvation
+      NWCHEM_BASIS_LIBRARY: ${{ github.workspace }}/src/basis/libraries/
+      NWCHEM_EXECUTABLE: ${{ github.workspace }}/bin/LINUX64/nwchem
+      USE_MPI: 'y'
+      ARMCI_NETWORK: MPI-PR
+      FC: gfortran
+      CC: gcc
+      BLAS_SIZE: '8'
+      BLASOPT: -lopenblas64
+      LAPACK_LIB: -lopenblas64
+      USE_PEIGS: 'y'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      OMPI_MCA_rmaps_base_oversubscribe: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y gfortran libopenmpi-dev openmpi-bin libopenblas64-pthread-dev tcsh
+      - name: Build molecular DFT
+        working-directory: src
+        run: |
+          make nwchem_config
+          make -j"$(nproc)" V=-1 > "$RUNNER_TEMP/build.log" 2>&1 || { tail -120 "$RUNNER_TEMP/build.log"; exit 1; }
+      - name: Run upstream CDFT regression on one and two ranks
+        working-directory: QA
+        run: |
+          for ranks in 1 2; do
+            ./runtests.mpi.unix procs "$ranks" cdft_jarv1
+            python3 - "$ranks" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          def result(path):
+              output = path.read_text()
+              section = output.split("CDFT final multipliers")[-1]
+              multipliers = re.findall(r"^\s*\d+\s+([-+]?\d+\.\d+)\s*$", section.split("Total DFT energy")[0], re.M)
+              energy = re.search(r"Total DFT energy\s*=\s*([-+\d.]+)", section)
+              assert len(multipliers) == 4 and energy, path
+              return float(energy[1]), list(map(float, multipliers))
+
+          name = "cdft_jarv1"
+          expected, reference = result(Path("tests", name, name + ".out"))
+          observed, multipliers = result(Path("testoutputs", name + ".out"))
+          # For complementary fragments the multiplier offsets are arbitrary.
+          differences = [multipliers[i] - multipliers[i+2] for i in range(2)]
+          targets = [reference[i] - reference[i+2] for i in range(2)]
+          assert abs(expected-observed) < 1e-6, (expected, observed)
+          assert max(abs(a-b) for a,b in zip(differences, targets)) < 1e-4, differences
+          print(f"{sys.argv[1]} MPI ranks: E={observed}, multiplier differences={differences}")
+          PY
+          done
