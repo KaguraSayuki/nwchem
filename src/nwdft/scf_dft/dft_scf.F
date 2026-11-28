@@ -64,6 +64,7 @@ c
       integer l_mdiis, k_mdiis, l_hess, k_hess, l_conscr, k_conscr
       double precision constr(max_constr), multipliers(max_constr),
      $            multipliers0(max_constr)
+      double precision population
       double precision grad_constr(max_constr)
       double precision gold_constr(max_constr),p_constr(max_constr)
 c
@@ -1440,7 +1441,6 @@ c Qin
 c Constrained DFT: label 2004 is associated with optimization of cdft.
       if(lcdft) then
         call dfill(nconstr, 0.0d0, grad_constr, 1)
-        call dfill(nconstr*nconstr, 0.0d0, dbl_mb(k_hess), 1)
         counter_cdft = counter_cdft + 1
         if(counter_cdft.gt.cdft_maxiter) then
           write(LuOut,*)
@@ -1521,25 +1521,34 @@ c Constrained DFT /When lcdft, save at the beginning
      $      g_movecs(ispin), zero, g_dens(ispin))
        if((nbf_ao.ne.nmo(ispin)).and.oprint)
      1          write(LuOut,*) 'nbf_ao .ne. nmo '
-       if(ispin.eq.2) then
-         do i = 1, nconstr
-           if(dtype(i).eq.2) call ga_scale(g_constr(i),onem)  ! switch sign
-         enddo
-       endif
-       call cdft_deriv(nconstr, g_constr,
-     $                    g_movecs(ispin), g_dens(ispin),
-     $                    dbl_mb(k_eval(ispin)), noc(ispin), nmo(ispin),
-     $                    grad_constr, dbl_mb(k_hess),
-     $                    g_tmp, fddl)
-        if(ispin.eq.2) then
-          do i = 1, nconstr
-            if(dtype(i).eq.2) call ga_scale(g_constr(i),onem)  ! switch back
-          enddo
-        endif
+       do i = 1, nconstr
+          population = ga_ddot(g_dens(ispin),g_constr(i))
+          if (ispin.eq.2.and.dtype(i).eq.2) population = -population
+          grad_constr(i) = grad_constr(i) + population
+       enddo
       endif
-c Constrained DFT / end
+      enddo                     ! diagonalize all spin channels
 
-c
+c     Evaluate the response only if the combined residual needs a step.
+c     Use the same orbitals as the density, before symmetry adaptation.
+      if (lcdft) then
+         dl2 = zero
+         do i = 1, nconstr
+            grad_constr(i) = grad_constr(i) - constr(i)
+            dl2 = max(dl2, abs(grad_constr(i)))
+         enddo
+         if (dl2.gt.dl_conv) then
+            call dfill(nconstr*nconstr,zero,dbl_mb(k_hess),1)
+            do ispin = 1, ipol
+               call cdft_hessian(nconstr,g_constr,dtype,ispin,
+     $              g_movecs(ispin),dbl_mb(k_eval(ispin)),nbf_ao,
+     $              noc(ispin),nmo(ispin),dbl_mb(k_hess),g_tmp,fddl)
+            enddo
+            call ga_dgop(2015,dbl_mb(k_hess),nconstr*nconstr,'+')
+         endif
+      endif
+
+      do ispin = 1, ipol
 c        symmetry adapt vectors?
 c
          if (oadapt)then
@@ -1572,11 +1581,6 @@ c
 
 c Constrained DFT
       if(lcdft) then
-        dl2 = zero
-        do i = 1, nconstr
-          grad_constr(i) = grad_constr(i) - constr(i)
-          dl2 = max(dl2, dabs(grad_constr(i)))
-        enddo
         if(dl2.gt.dl_conv) then
           if(lvan) then
            dl2 = grad_constr(1)

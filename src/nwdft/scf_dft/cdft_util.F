@@ -647,96 +647,72 @@ c
       end
 
 
-      subroutine cdft_deriv(nconstr, g_constr,
-     $                    g_movecs, g_dens, evals,
-     $                    noc, nmo, grad, hess,
-     $                    g_tmp, fddl)
+      subroutine cdft_hessian(nconstr, g_constr, dtype, ispin,
+     $     g_movecs, evals, nbf, noc, nmo, hess, g_tmp, fddl)
       implicit none
-      integer nconstr 
-c      double precision constr(nconstr)
-      integer g_constr(nconstr), g_movecs, g_dens, g_tmp
-      double precision evals(*)
-      integer noc, nmo
-      double precision grad(nconstr),hess(nconstr,nconstr)
-      double precision fddl
 #include "mafdecls.fh"
 #include "global.fh"
 #include "errquit.fh"
-      integer lgtia, igtia, ngtia, iigtia, jjgtia
-      integer ioc, iuoc, nuoc, i, j
-      double precision temp
-      double precision zero, onem, one
-      double precision delta_e,eps
-      parameter(zero = 0.d0, one = 1.d0, onem = -one, eps=1d-9)
+      integer nconstr, g_constr(nconstr), dtype(nconstr), ispin
+      integer g_movecs, nbf, noc, nmo, g_tmp
+      double precision evals(*), hess(nconstr,nconstr), fddl
+      integer me, nproc, first, last, nlocal, nvir, npairs
+      integer g_vo, l_vo, k_vo, i, j, ioc, ivir, pair, offset
+      double precision spin_sign, gap, term
+      double precision eps
+      parameter (eps=1d-9)
 
-      integer g_t
-      logical status
+      nvir = nmo - noc
+      if (noc.eq.0 .or. nvir.eq.0) return
+      me = ga_nodeid()
+      nproc = ga_nnodes()
+      first = 1 + (me*noc)/nproc
+      last = ((me+1)*noc)/nproc
+      nlocal = last-first+1
+      npairs = nvir*nlocal
+      if (.not.MA_push_get(MT_Dbl,max(1,npairs*nconstr),
+     $     'local CDFT response',l_vo,k_vo))
+     $     call errquit('cdft_hessian: local response',0,MA_ERR)
+      if (.not.ga_create(MT_Dbl,nvir,noc,'CDFT VO',nvir,0,g_vo))
+     $     call errquit('cdft_hessian: create VO',0,GA_ERR)
 
-      nuoc = nmo - noc
+c     Store virtual rows contiguously so each rank fetches one slab.
+c     GA patch bounds refer to the operands after transposition.
       do i = 1, nconstr
-        grad(i) = grad(i) + ga_ddot(g_dens,g_constr(i)) 
+         spin_sign = 1d0
+         if (ispin.eq.2 .and. dtype(i).eq.2) spin_sign = -1d0
+         call ga_matmul_patch('t','n',spin_sign,0d0,
+     $        g_movecs,1,noc,1,nbf, g_constr(i),1,nbf,1,nbf,
+     $        g_tmp,1,noc,1,nbf)
+         call ga_matmul_patch('t','t',1d0,0d0,
+     $        g_movecs,noc+1,nmo,1,nbf, g_tmp,1,nbf,1,noc,
+     $        g_vo,1,nvir,1,noc)
+         if (nlocal.gt.0) call ga_get(g_vo,1,nvir,first,last,
+     $        dbl_mb(k_vo+(i-1)*npairs),nvir)
       enddo
+      if (.not.ga_destroy(g_vo))
+     $     call errquit('cdft_hessian: destroy VO',0,GA_ERR)
 
-      ngtia=noc*nuoc*nconstr
-      if(.not.MA_Push_Get(MT_Dbl,ngtia,'gtia',lgtia,igtia))
-     $       call errquit('derivatives: cannot allocate gtia)',0,MA_ERR)
-c
-      call dfill(ngtia, 0.0d0, dbl_mb(igtia), 1)
-c
-      status=ga_create(mt_dbl, nmo, nmo, 'ttmp', 0, nmo, g_t)
+c     Accumulate both spins locally. The caller reduces the small
+c     constraint Hessian once after all spin channels are complete.
       do i = 1, nconstr
-        call ga_dgemm('t', 'n', nmo, nmo,
-     $      nmo, one, g_movecs, g_constr(i), zero, g_tmp)
-        call ga_dgemm('n', 'n', nmo, nmo,
-     $      nmo, one, g_tmp, g_movecs, zero, g_t)
-        do ioc = 1+ga_nodeid(), noc,ga_nnodes()
-#if 0
-           do iuoc = noc+1, nmo
-              call ga_get(g_t,ioc,ioc,iuoc,iuoc,temp,1)
-              j = (iuoc-noc) + (ioc-1)*nuoc
-     $                + (i-1)*noc*nuoc
-              dbl_mb(igtia+j-1) = temp
-              enddo
-#else
-              j = igtia+
-     P              (ioc-1)*nuoc
-     $                + (i-1)*noc*nuoc
-              call ga_get(g_t,ioc,ioc,noc+1,nmo,dbl_mb(j),1)
-#endif
-        enddo
+         offset = k_vo+(i-1)*npairs
+         do ioc = first, last
+            do ivir = 1, nvir
+               pair = (ioc-first)*nvir+ivir-1
+               gap = evals(ioc)-evals(noc+ivir)
+               if (abs(gap).ge.eps) then
+                  term = fddl*(dbl_mb(offset+pair)/gap)
+                  do j = 1, nconstr
+                     hess(i,j) = hess(i,j) + term*
+     $                    dbl_mb(k_vo+(j-1)*npairs+pair)
+                  enddo
+               endif
+            enddo
+         enddo
       enddo
-      status=ga_destroy(g_t)
-      call ga_dgop(2015,dbl_mb(igtia),ngtia,'+')
-
-      do i = 1, nconstr
-        do ioc = 1, noc
-           do 10 iuoc = noc+1, nmo
-              iigtia = (iuoc-noc) + (ioc-1)*nuoc
-     $                       +(i-1)*noc*nuoc
-              delta_e=evals(ioc)-evals(iuoc)
-              if(abs(delta_e).lt.eps) then
-                 if(ga_nodeid().eq.0) then
-                    write(6,*) ' degenerate evals ',ioc,iuoc,
-     C                   evals(ioc),evals(iuoc),dbl_mb(igtia+iigtia-1)
-                 endif
-                 temp=0d0
-              else
-                 temp=dbl_mb(igtia+iigtia-1)/(evals(ioc)-evals(iuoc))
-              endif
-              do j = 1, nconstr
-                jjgtia = (iuoc-noc) + (ioc-1)*nuoc
-     $                       +(j-1)*noc*nuoc
-                hess(i,j) = hess(i,j) + fddl*
-     $                      temp*dbl_mb(igtia+jjgtia-1)
-              enddo
-10         continue
-        enddo
-      enddo
-
-      if(.not.ma_pop_stack(lgtia))
-     $   call errquit('cdft_deriv: cannot pop stack',0,MA_ERR)
-
-      return
+      if (.not.MA_pop_stack(l_vo))
+     $     call errquit('cdft_hessian: pop stack',0,MA_ERR)
       end
 
 
